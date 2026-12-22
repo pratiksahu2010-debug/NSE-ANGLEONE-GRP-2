@@ -1,0 +1,27 @@
+# Core dependencies
+fastapi==0.111.1
+uvicorn[standard]==0.29.0
+python-dotenv==1.0.1
+
+# WebSocket and market data
+smartapi-python==1.5.5
+pyotp==2.9.0
+pycryptodome==3.23.0
+logzero==1.7.0
+websocket-client==1.9.2
+requests==2.32.3
+
+# Database
+sqlalchemy[asyncio]==2.0.32
+psycopg[binary]==3.1.10
+
+# Telegram (22.8 is the latest published stable release)
+python-telegram-bot==22.8
+
+# Indicators
+numpy==1.26.4
+
+# Monitoring and utilities
+structlog==23.1.0
+pydantic==2.7.4
+pytz==2025.2

@@ -1,0 +1,31 @@
+name: Keep NSE-MEX Render service awake
+
+on:
+  schedule:
+    # Render Free may cold-start slowly. Retry 502/503 responses long enough
+    # for the web service to wake instead of abandoning it after ~20 seconds.
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nse-mex-render-keepalive
+  cancel-in-progress: false
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping Render liveness endpoint with cold-start retries
+        env:
+          HEALTH_URL: https://nse-mex-main.onrender.com/ping
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error \
+            --connect-timeout 30 --max-time 180 \
+            --retry 12 --retry-delay 10 --retry-max-time 240 \
+            --retry-all-errors \
+            "$HEALTH_URL"
