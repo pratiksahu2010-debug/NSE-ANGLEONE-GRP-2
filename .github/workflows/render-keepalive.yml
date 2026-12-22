@@ -1,17 +1,19 @@
-name: Keep NSE-MEX Render service awake
+name: Keep NSE-ANGLEONE-GRP-2 Render service awake
 
 on:
   schedule:
-    # Render Free may cold-start slowly. Retry 502/503 responses long enough
-    # for the web service to wake instead of abandoning it after ~20 seconds.
-    - cron: "*/5 * * * *"
+    # GitHub Actions cron is UTC. These entries cover 09:15–15:30 IST,
+    # Monday–Friday, at five-minute intervals (including the 15:30 close).
+    - cron: "45-59/5 3 * * 1-5"
+    - cron: "*/5 4-9 * * 1-5"
+    - cron: "0 10 * * 1-5"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: nse-mex-render-keepalive
+  group: nse-angleone-grp-2-render-keepalive
   cancel-in-progress: false
 
 jobs:
@@ -21,7 +23,7 @@ jobs:
     steps:
       - name: Ping Render liveness endpoint with cold-start retries
         env:
-          HEALTH_URL: https://nse-mex-main.onrender.com/ping
+          HEALTH_URL: https://nse-angleone-grp-2.onrender.com/ping
         run: |
           set -euo pipefail
           curl --fail --silent --show-error \
