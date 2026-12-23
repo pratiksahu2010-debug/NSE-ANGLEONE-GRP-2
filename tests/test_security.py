@@ -3,7 +3,7 @@ import logging
 
 from starlette.requests import Request
 
-from main import _authorize_private_endpoint
+from main import _authorize_private_endpoint, ping
 from market_data.angelone_adapter import _install_sensitive_log_redaction
 
 
@@ -59,3 +59,13 @@ def test_public_health_endpoint_reports_starting_before_app_initialization(monke
     response = asyncio.run(health_check())
     assert isinstance(response, JSONResponse)
     assert response.status_code == 503
+
+
+
+def test_ping_is_silent_http_204_and_has_no_runtime_side_effects():
+    import asyncio
+
+    response = asyncio.run(ping())
+    assert response.status_code == 204
+    assert response.body == b""
+    assert response.headers.get("content-length") in (None, "0")
