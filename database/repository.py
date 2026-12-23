@@ -636,6 +636,7 @@ async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]], histories: 
                     outbox.attempts = 0
                     outbox.last_error = None
                     outbox.sent_at = None
+                    outbox.created_at = datetime.now(timezone.utc)
 
             changed += 1
 
