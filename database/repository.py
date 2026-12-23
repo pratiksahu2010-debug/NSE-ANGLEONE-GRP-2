@@ -583,7 +583,7 @@ async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]], histories: 
                 outcome.r_multiple = signed / risk
                 outcome.closed_at = stamp_utc
             else:
-                from strategies.trade_management import find_choch_exit
+                from strategies.trade_management import find_choch_exit, should_exit_no_progress
                 history = histories.get(signal.symbol, [])
                 choch, _protected_swing = find_choch_exit(
                     history, outcome.opened_at, signal.signal_type,
@@ -597,10 +597,9 @@ async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]], histories: 
                     outcome.exit_price = close
                     outcome.r_multiple = signed / risk
                     outcome.closed_at = stamp_utc
-                elif (
-                    elapsed >= timedelta(minutes=30)
-                    and float(outcome.mfe or 0.0) / risk < 0.5
-                    and signed <= 0
+                elif should_exit_no_progress(
+                    elapsed.total_seconds() / 60.0, float(outcome.mfe or 0.0),
+                    risk, signed, review_minutes=30, required_mfe_r=0.5,
                 ):
                     outcome.status = "WIN" if signed > 0 else "LOSS"
                     outcome.exit_reason = "NO_PROGRESS"
