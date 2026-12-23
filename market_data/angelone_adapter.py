@@ -50,7 +50,7 @@ def _retain_configured_option_rows_in_place(rows, option_names):
         if (
             str(row.get("exch_seg", "")).upper() == "NFO"
             and str(row.get("instrumenttype", "")).upper() in {"OPTIDX", "OPTSTK"}
-            and normalize_instrument_name(row.get("name")) in option_names
+            and "".join(ch for ch in str(row.get("name") or "").upper() if ch.isalnum()) in option_names
         ):
             rows[write_index] = row
             write_index += 1
