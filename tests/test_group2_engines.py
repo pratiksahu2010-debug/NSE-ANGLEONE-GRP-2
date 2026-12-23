@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 from candles.candle_builder import CandleBuilder
 from strategies.group2 import Group2Strategy, RELATIVE, SQUEEZE, Signal, select_engine_candidate
-from strategies.trade_management import find_choch_exit
+from strategies.trade_management import find_choch_exit, should_exit_no_progress
 
 IST = ZoneInfo("Asia/Kolkata")
 DAYS = [datetime(2026, 12, d, 9, 15, tzinfo=IST) for d in (15, 16, 17, 18, 21)]
@@ -143,3 +143,22 @@ def test_choch_does_not_trigger_on_wick_only():
     bars.append(bar(opened + timedelta(minutes=35), 9.4, 9.7, 9.2, 9.75))
     hit, _ = find_choch_exit(bars, opened, "CALL", 1.0, buffer_atr=0.1)
     assert not hit
+
+
+
+def test_bearish_choch_uses_confirmed_lower_high_and_close_break():
+    opened = DAYS[-1]
+    bars = []
+    highs = [10.0, 10.2, 10.5, 10.3, 10.1, 10.2, 10.4]
+    for i, high in enumerate(highs):
+        bars.append(bar(opened + timedelta(minutes=5*i), 10.0, high, 9.5, 9.8))
+    bars.append(bar(opened + timedelta(minutes=35), 10.6, 10.8, 10.2, 10.7))
+    hit, level = find_choch_exit(bars, opened, "PUT", 1.0, buffer_atr=0.1)
+    assert hit and level == 10.5
+
+
+def test_thirty_minute_progress_review_requires_both_weak_excursion_and_nonpositive_pnl():
+    assert should_exit_no_progress(30, 0.4, 1.0, -0.1)
+    assert not should_exit_no_progress(25, 0.4, 1.0, -0.1)
+    assert not should_exit_no_progress(30, 0.6, 1.0, -0.1)
+    assert not should_exit_no_progress(30, 0.4, 1.0, 0.1)
