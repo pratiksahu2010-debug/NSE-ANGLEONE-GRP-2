@@ -1,4 +1,4 @@
-""""Regression tests for per-symbol pending signal outcome updates."""
+"""Regression tests for per-symbol pending signal outcome updates."""
 import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
