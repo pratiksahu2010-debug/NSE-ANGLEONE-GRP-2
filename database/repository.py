@@ -620,8 +620,10 @@ async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]], histories: 
                     outcome.r_multiple = signed / risk
                     outcome.closed_at = stamp_utc
 
-            # Reuse the signal's durable outbox row for one exit update.
-            # A pending entry alert is amended; an already-sent entry is re-queued.
+            # Reuse the durable row, but send an exit-only update. Replaying the
+            # original entry text after it was already delivered creates duplicate,
+            # misleading entry alerts. A queued entry that has gone stale is also
+            # superseded by the current exit state.
             if outcome.status in {"WIN", "LOSS"} and outcome.exit_reason and hasattr(session, "scalar"):
                 outbox = await session.scalar(
                     select(TelegramOutbox)
@@ -629,15 +631,14 @@ async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]], histories: 
                     .with_for_update()
                 )
                 if outbox and outbox.status in {"queued", "sent"}:
-                    exit_text = (
-                        f"\\n\\n📤 TRADE EXIT | {signal.symbol} | {signal.signal_type}"
-                        f"\\nReason: {outcome.exit_reason}"
-                        f"\\nUnderlying exit: {float(outcome.exit_price):.2f}"
-                        f"\\nRealised result: {float(outcome.r_multiple):+.2f}R"
-                        f"\\nHolding period: {elapsed.total_seconds() / 60:.0f} min"
-                        f"\\nSignal only. No orders placed."
+                    outbox.message = (
+                        f"📤 TRADE EXIT | {signal.symbol} | {signal.signal_type}\n"
+                        f"Reason: {outcome.exit_reason}\n"
+                        f"Underlying exit: {float(outcome.exit_price):.2f}\n"
+                        f"Realised result: {float(outcome.r_multiple):+.2f}R\n"
+                        f"Holding period: {elapsed.total_seconds() / 60:.0f} min\n"
+                        "Signal only. No orders placed."
                     )
-                    outbox.message = (outbox.message or "") + exit_text
                     outbox.status = "queued"
                     outbox.attempts = 0
                     outbox.last_error = None
@@ -797,26 +798,3 @@ async def load_market_candle_history(symbols: list, since: datetime) -> Dict[str
     finally:
         await session.close()
 
-
-async def save_market_candles(candles: list) -> None:
-    """Persist one bucket of live candles in a single statement."""
-    records = [{key: c[key] for key in ("symbol", "exchange", "timestamp", "open", "high", "low", "close", "volume")}
-               for c in candles]
-    if not records:
-        return
-    session = None
-    try:
-        session = await get_session()
-        stmt = insert(MarketCandle).values(records)
-        stmt = stmt.on_conflict_do_update(
-            index_elements=["symbol", "exchange", "timestamp"],
-            set_={name: getattr(stmt.excluded, name) for name in ("open", "high", "low", "close", "volume")})
-        await session.execute(stmt)
-        await session.commit()
-    except Exception as exc:
-        if session is not None:
-            await session.rollback()
-        logger.warning("Candle batch persistence failed; live processing continues", error=str(exc))
-    finally:
-        if session is not None:
-            await session.close()
