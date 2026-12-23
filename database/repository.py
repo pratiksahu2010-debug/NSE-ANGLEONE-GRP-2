@@ -492,44 +492,63 @@ async def mark_telegram_outbox_failed(outbox_id: int, error: str) -> bool:
 async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]]) -> int:
     """Update pending outcomes from one bucket of completed candles (one query).
 
-    Same-candle stop/target ambiguity is resolved conservatively in favor of SL.
-    Outcomes are analytics only and do not trigger orders.
+    Each outcome is evaluated only against its own symbol's candle. Same-candle
+    stop/target ambiguity is resolved conservatively in favor of SL. Outcomes
+    are analytics only and do not trigger orders.
     """
     if not candles:
         return 0
+
     session = await get_session()
     try:
         stamp = next(iter(candles.values()))["timestamp"]
         stamp_utc = stamp.astimezone(timezone.utc)
+        tz = ZoneInfo(settings.timezone)
+        session_date = stamp.astimezone(tz).date()
         stmt = select(SignalOutcome, SignalHistory).join(
             SignalHistory, SignalHistory.id == SignalOutcome.signal_id
-        ).where(SignalHistory.symbol.in_(list(candles)), SignalOutcome.status == "PENDING",
-                SignalHistory.timestamp_utc < stamp_utc).order_by(SignalHistory.timestamp_utc.asc()).limit(200)
+        ).where(
+            SignalHistory.symbol.in_(list(candles)),
+            SignalOutcome.status == "PENDING",
+            SignalHistory.timestamp_utc < stamp_utc,
+        ).order_by(SignalHistory.timestamp_utc.asc()).limit(200)
+
         rows = (await session.execute(stmt)).all()
         changed = 0
+
         for outcome, signal in rows:
             # Intraday signals never carry into another session.
-            tz = ZoneInfo(settings.timezone)
-            if signal.timestamp_utc.astimezone(tz).date() != stamp.astimezone(tz).date():
-                outcome.status, outcome.exit_reason = "EXPIRED", "SESSION_END"
+            if signal.timestamp_utc.astimezone(tz).date() != session_date:
+                outcome.status = "EXPIRED"
+                outcome.exit_reason = "SESSION_END"
                 outcome.closed_at = stamp_utc
                 changed += 1
                 continue
-            candle = candles[signal.symbol]
-        high, low, opn = float(candle["high"]), float(candle["low"]), float(candle["open"])
-        changed = 0
-        for outcome, signal in rows:
+
+            candle = candles.get(signal.symbol)
+            if candle is None:
+                # A partial bucket must never borrow another symbol's OHLC.
+                continue
+
+            high = float(candle["high"])
+            low = float(candle["low"])
+            opn = float(candle["open"])
+            close = float(candle["close"])
             is_call = signal.signal_type == "CALL"
             sl = float(signal.stop_loss)
-            t1, t2 = float(signal.target_1), float(signal.target_2)
+            t1 = float(signal.target_1)
+            t2 = float(signal.target_2)
+
             if outcome.entry_price is None:
-                # If the next bar opens beyond the structural stop, no valid
-                # entry exists. Keep this out of win/loss and R statistics.
+                # If the next bar opens beyond the structural stop or first
+                # target, no valid entry exists; exclude it from win/loss stats.
                 stop_already_breached = (opn <= sl) if is_call else (opn >= sl)
                 target_already_reached = (opn >= t1) if is_call else (opn <= t1)
                 if stop_already_breached or target_already_reached:
                     outcome.status = "SKIPPED"
-                    outcome.exit_reason = "GAP_THROUGH_SL" if stop_already_breached else "GAP_THROUGH_TP1"
+                    outcome.exit_reason = (
+                        "GAP_THROUGH_SL" if stop_already_breached else "GAP_THROUGH_TP1"
+                    )
                     outcome.closed_at = stamp_utc
                     changed += 1
                     continue
@@ -544,35 +563,44 @@ async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]]) -> int:
                 outcome.closed_at = stamp_utc
                 changed += 1
                 continue
-            favorable = max(0.0, high-entry) if is_call else max(0.0, entry-low)
-            adverse = max(0.0, entry-low) if is_call else max(0.0, high-entry)
+
+            favorable = max(0.0, high - entry) if is_call else max(0.0, entry - low)
+            adverse = max(0.0, entry - low) if is_call else max(0.0, high - entry)
             outcome.mfe = max(float(outcome.mfe or 0.0), favorable)
             outcome.mae = max(float(outcome.mae or 0.0), adverse)
-            # The exact stop/target prices sent in Telegram are also used here.
-            reason, exit_price = resolve_signal_exit(signal.signal_type, opn, high, low, sl, t1, t2)
+
+            # Use the same stop/target prices that were sent in the alert.
+            reason, exit_price = resolve_signal_exit(
+                signal.signal_type, opn, high, low, sl, t1, t2
+            )
             if reason:
-                risk = abs(entry-sl)
-                signed = (exit_price-entry) if is_call else (entry-exit_price)
+                signed = (exit_price - entry) if is_call else (entry - exit_price)
                 outcome.status = "LOSS" if reason == "SL" else "WIN"
-                outcome.exit_reason, outcome.exit_price = reason, exit_price
-                outcome.r_multiple = signed/risk if risk > 0 else 0.0
+                outcome.exit_reason = reason
+                outcome.exit_price = exit_price
+                outcome.r_multiple = signed / risk
                 outcome.closed_at = stamp_utc
-            elif (outcome.opened_at is not None and
-                  stamp_utc - outcome.opened_at >= timedelta(minutes=settings.max_holding_minutes)):
-                # Time-based exit at the latest completed candle close. Analytics only.
-                exit_price = float(candle["close"])
-                risk = abs(entry-sl)
-                signed = (exit_price-entry) if is_call else (entry-exit_price)
+            elif (
+                outcome.opened_at is not None
+                and stamp_utc - outcome.opened_at
+                >= timedelta(minutes=settings.max_holding_minutes)
+            ):
+                # Time exit uses this symbol's latest completed candle close.
+                signed = (close - entry) if is_call else (entry - close)
                 outcome.status = "WIN" if signed > 0 else "LOSS"
-                outcome.exit_reason, outcome.exit_price = "TIME", exit_price
-                outcome.r_multiple = signed/risk if risk > 0 else 0.0
+                outcome.exit_reason = "TIME"
+                outcome.exit_price = close
+                outcome.r_multiple = signed / risk
                 outcome.closed_at = stamp_utc
+
             changed += 1
-        if changed: await session.commit()
+
+        if changed:
+            await session.commit()
         return changed
     except Exception as exc:
         await session.rollback()
-        logger.error("Signal outcome update failed",error=str(exc))
+        logger.error("Signal outcome update failed", error=str(exc))
         return 0
     finally:
         await session.close()
