@@ -29,3 +29,12 @@ def test_telegram_outbox_dispatch_requires_exclusive_feed_lease():
 
     with patch.dict(app_state, {"database_status": "healthy", "feed_lock_owned": True}):
         assert _outbox_dispatch_allowed() is True
+
+    
+def test_ping_is_silent_http_204():
+    import asyncio
+    from main import ping
+
+    response = asyncio.run(ping())
+    assert response.status_code == 204
+    assert response.body == b""
