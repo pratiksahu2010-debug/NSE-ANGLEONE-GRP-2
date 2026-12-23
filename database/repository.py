@@ -569,6 +569,7 @@ async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]], histories: 
             adverse = max(0.0, entry - low) if is_call else max(0.0, high - entry)
             outcome.mfe = max(float(outcome.mfe or 0.0), favorable)
             outcome.mae = max(float(outcome.mae or 0.0), adverse)
+            elapsed = stamp_utc - outcome.opened_at if outcome.opened_at else timedelta(0)
 
             # Use the same stop/target prices that were sent in the alert.
             reason, exit_price = resolve_signal_exit(
