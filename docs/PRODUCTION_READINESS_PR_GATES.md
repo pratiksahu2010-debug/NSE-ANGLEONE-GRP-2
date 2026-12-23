@@ -6,7 +6,7 @@ This pull request applies safe, reviewable code changes without changing strateg
 
 - Scope the global log-record redaction factory to Angel One SDK logger namespaces. Uvicorn and application log records retain their original formatting arguments.
 - Add regression tests for Uvicorn access-log formatting and Angel One SDK credential redaction.
-- Increase the CI test-job timeout to 30 minutes and emit the 25 slowest test durations.
+- Use a 20-minute CI job ceiling, a 90-second per-test timeout, and emit the 25 slowest test durations and emit the 25 slowest test durations.
 - Make /ready fail closed until validated history warm-up is complete for the resolved universe, rather than treating one seeded symbol as sufficient.
 - Correct README endpoint access and liveness/readiness documentation.
 - Preserve /ping as a silent HTTP 204 keepalive and /health as public process liveness.
@@ -34,7 +34,7 @@ This pull request applies safe, reviewable code changes without changing strateg
 
 ## P3 — CI
 
-- [x] Increase CI timeout from 10 to 30 minutes.
+- [x] [x] Bound CI runtime with a 20-minute job ceiling and 90-second per-test timeout.
 - [x] Add pytest --durations=25 to identify slow tests.
 - [ ] Require the PR workflow to pass on this exact head SHA. A running, cancelled, or skipped workflow is not a pass.
 - [ ] Use the timing report to replace unnecessary real-time sleeps with deterministic event/fake-clock tests without weakening behavior.
