@@ -489,7 +489,7 @@ async def mark_telegram_outbox_failed(outbox_id: int, error: str) -> bool:
         await session.close()
 
 
-async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]]) -> int:
+async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]], histories: Optional[Dict[str, list]] = None) -> int:
     """Update pending outcomes from one bucket of completed candles (one query).
 
     Each outcome is evaluated only against its own symbol's candle. Same-candle
@@ -498,6 +498,7 @@ async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]]) -> int:
     """
     if not candles:
         return 0
+    histories = histories or {}
 
     session = await get_session()
     try:
@@ -580,18 +581,37 @@ async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]]) -> int:
                 outcome.exit_price = exit_price
                 outcome.r_multiple = signed / risk
                 outcome.closed_at = stamp_utc
-            elif (
-                outcome.opened_at is not None
-                and stamp_utc - outcome.opened_at
-                >= timedelta(minutes=settings.max_holding_minutes)
-            ):
-                # Time exit uses this symbol's latest completed candle close.
+            else:
+                from strategies.trade_management import find_choch_exit
+                history = histories.get(signal.symbol, [])
+                choch, _protected_swing = find_choch_exit(
+                    history, outcome.opened_at, signal.signal_type,
+                    float(signal.atr), buffer_atr=0.1, left=2, right=2,
+                )
+                elapsed = stamp_utc - outcome.opened_at if outcome.opened_at else timedelta(0)
                 signed = (close - entry) if is_call else (entry - close)
-                outcome.status = "WIN" if signed > 0 else "LOSS"
-                outcome.exit_reason = "TIME"
-                outcome.exit_price = close
-                outcome.r_multiple = signed / risk
-                outcome.closed_at = stamp_utc
+                if choch:
+                    outcome.status = "WIN" if signed > 0 else "LOSS"
+                    outcome.exit_reason = "CHOCH"
+                    outcome.exit_price = close
+                    outcome.r_multiple = signed / risk
+                    outcome.closed_at = stamp_utc
+                elif (
+                    elapsed >= timedelta(minutes=30)
+                    and float(outcome.mfe or 0.0) / risk < 0.5
+                    and signed <= 0
+                ):
+                    outcome.status = "WIN" if signed > 0 else "LOSS"
+                    outcome.exit_reason = "NO_PROGRESS"
+                    outcome.exit_price = close
+                    outcome.r_multiple = signed / risk
+                    outcome.closed_at = stamp_utc
+                elif elapsed >= timedelta(minutes=settings.max_holding_minutes):
+                    outcome.status = "WIN" if signed > 0 else "LOSS"
+                    outcome.exit_reason = "TIME"
+                    outcome.exit_price = close
+                    outcome.r_multiple = signed / risk
+                    outcome.closed_at = stamp_utc
 
             changed += 1
 
