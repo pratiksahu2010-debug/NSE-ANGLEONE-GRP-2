@@ -36,3 +36,26 @@ def test_sensitive_log_redaction_applies_to_propagated_sdk_records(caplog):
         logger.error("request headers: {'X-PrivateKey': '%s'}", secret)
     assert secret not in caplog.text
     assert "[REDACTED]" in caplog.text
+
+
+def test_public_health_endpoint_is_read_only_and_does_not_require_internal_token(monkeypatch):
+    import asyncio
+    from main import app_state, health_check
+
+    monkeypatch.delenv("INTERNAL_API_TOKEN", raising=False)
+    monkeypatch.setitem(app_state, "is_running", True)
+    monkeypatch.setitem(app_state, "strategy", object())
+
+    response = asyncio.run(health_check())
+    assert response == {"status": "ok"}
+
+
+def test_public_health_endpoint_reports_starting_before_app_initialization(monkeypatch):
+    import asyncio
+    from main import app_state, health_check
+    from fastapi.responses import JSONResponse
+
+    monkeypatch.setitem(app_state, "is_running", False)
+    response = asyncio.run(health_check())
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 503
