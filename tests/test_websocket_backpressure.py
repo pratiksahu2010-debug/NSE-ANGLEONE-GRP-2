@@ -539,14 +539,25 @@ def test_history_cache_restore_isolates_a_single_symbol_seed_exception(monkeypat
 
     tz = ZoneInfo("Asia/Kolkata")
     now = datetime(2026, 12, 21, 18, 0, tzinfo=tz)
+    # Five complete trading sessions satisfy production cache-validation gates.
+    session_days = [
+        datetime(2026, 12, 14, tzinfo=tz),
+        datetime(2026, 12, 15, tzinfo=tz),
+        datetime(2026, 12, 16, tzinfo=tz),
+        datetime(2026, 12, 17, tzinfo=tz),
+        datetime(2026, 12, 18, tzinfo=tz),
+    ]
     rows = []
-    for index in range(35):
-        stamp = datetime(2026, 12, 18, 9, 15, tzinfo=tz) + timedelta(minutes=5 * index)
-        price = 100.0 + index
-        rows.append([stamp.isoformat(), price, price + 1, price - 1, price + 0.5, 1000])
+    for day in session_days:
+        for index in range(28):
+            stamp = day.replace(hour=9, minute=15) + timedelta(minutes=5 * index)
+            price = 100.0 + len(rows)
+            rows.append([stamp.isoformat(), price, price + 1, price - 1, price + 0.5, 1000])
 
     class Builder:
-        _history = {}
+        def __init__(self):
+            self._history = {}
+
         def seed_history(self, symbol, exchange, values):
             if symbol == "BROKEN":
                 raise ValueError("corrupt cache row")
@@ -554,11 +565,14 @@ def test_history_cache_restore_isolates_a_single_symbol_seed_exception(monkeypat
 
     builder = Builder()
     monkeypatch.setattr(candle_builder, "get_candle_builder", lambda timeframe: builder)
+
     async def load_history(symbols, since):
         return {"BROKEN": rows, "RELIANCE": rows}
+
     monkeypatch.setattr(repository, "load_market_candle_history", load_history)
 
     adapter = AngelOneAdapter(["BROKEN", "RELIANCE"], lambda _: None)
     restored = asyncio.run(adapter._restore_history_cache(builder, now=now))
     assert restored == 1
     assert adapter.history_seeded_symbols == {"RELIANCE"}
+    assert adapter.history_metrics["cache_failed_symbols"] == ["BROKEN"]
