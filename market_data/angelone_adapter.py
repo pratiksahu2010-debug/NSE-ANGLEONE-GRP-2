@@ -63,6 +63,7 @@ class _SensitiveLogFilter(logging.Filter):
 
     _patterns = (
         (re.compile(r"""(?i)(x-privatekey['"]?\s*:\s*['"]?)[^,'"}]+"""), r"\1[REDACTED]"),
+        (re.compile(r"""(?i)(\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|feed[_-]?token|jwt[_-]?token|totp[_-]?secret)\b['"]?\s*[:=]\s*['"]?)[^,'"}\s]+"""), r"\1[REDACTED]"),
         (re.compile(r"""(?i)(x-api-key['"]?\s*:\s*['"]?)[^,'"}]+"""), r"\1[REDACTED]"),
         (re.compile(r"""(?i)(x-feed-token['"]?\s*:\s*['"]?)[^,'"}]+"""), r"\1[REDACTED]"),
         (re.compile(r"""(?i)(authorization['"]?\s*:\s*['"]?Bearer\s+)[^,'"}]+"""), r"\1[REDACTED]"),
