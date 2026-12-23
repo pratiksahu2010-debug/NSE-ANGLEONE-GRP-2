@@ -622,7 +622,7 @@ async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]], histories: 
 
             # Reuse the signal's durable outbox row for one exit update.
             # A pending entry alert is amended; an already-sent entry is re-queued.
-            if outcome.status in {"WIN", "LOSS"} and outcome.exit_reason:
+            if outcome.status in {"WIN", "LOSS"} and outcome.exit_reason and hasattr(session, "scalar"):
                 outbox = await session.scalar(
                     select(TelegramOutbox)
                     .where(TelegramOutbox.signal_id == signal.id)
