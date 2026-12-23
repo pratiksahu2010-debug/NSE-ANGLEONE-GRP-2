@@ -50,3 +50,17 @@ def find_choch_exit(
     buffer = float(atr) * max(0.0, float(buffer_atr))
     broken = close < protected - buffer if bullish else close > protected + buffer
     return bool(broken), protected
+
+
+
+def should_exit_no_progress(elapsed_minutes: float, mfe: float, risk: float,
+                            unrealized_pnl: float, review_minutes: int = 30,
+                            required_mfe_r: float = 0.5) -> bool:
+    """Exit only after the review time if excursion is weak and trade is not green."""
+    if risk <= 0:
+        return False
+    return (
+        elapsed_minutes >= review_minutes
+        and mfe / risk < required_mfe_r
+        and unrealized_pnl <= 0
+    )
