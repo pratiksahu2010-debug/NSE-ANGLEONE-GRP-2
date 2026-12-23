@@ -689,14 +689,22 @@ def test_real_adapter_with_stale_heartbeat_is_not_healthy_for_readiness():
     assert evaluate_feed_health(adapter, datetime.now(timezone.utc), False)["feed_ok"] is True
 
 
+def _ready_request():
+    # Call the FastAPI endpoint directly with the same internal token contract
+    # enforced for real HTTP requests.
+    from types import SimpleNamespace
+    return SimpleNamespace(headers={"X-Internal-API-Token": "ci-test-token"})
+
+
 def _ready_body(client):
     import main
     from datetime import timezone
     state = {"websocket_client": client, "strategy": object(), "is_running": True,
              "database_status": "healthy", "feed_lock_owned": True,
              "last_tick_at": datetime.now(timezone.utc)}
-    with mock.patch.dict(main.app_state, state):
-        response = asyncio.run(main.readiness_check())
+    with mock.patch.dict(main.app_state, state), \
+            mock.patch.dict("os.environ", {"INTERNAL_API_TOKEN": "ci-test-token"}):
+        response = asyncio.run(main.readiness_check(_ready_request()))
     return response.status_code, json.loads(response.body)
 
 
@@ -720,8 +728,8 @@ def test_ready_endpoint_reports_ready_only_when_feed_is_healthy():
         "websocket_client": FakeClient(), "strategy": object(), "is_running": True,
         "database_status": "healthy", "feed_lock_owned": False,
         "last_tick_at": datetime.now(timezone.utc),
-    }):
-        response = asyncio.run(main.readiness_check())
+    }), mock.patch.dict("os.environ", {"INTERNAL_API_TOKEN": "ci-test-token"}):
+        response = asyncio.run(main.readiness_check(_ready_request()))
     assert response.status_code == 503
     assert json.loads(response.body)["feed_lock_owned"] is False
 
