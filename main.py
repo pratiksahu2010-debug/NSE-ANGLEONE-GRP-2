@@ -444,9 +444,10 @@ async def readiness_check(request: Request):
     if client and not resolved_names:
         resolved_names = sorted({str(item).upper() for item in getattr(client, "symbols", [])})
     unseeded_names = sorted(set(resolved_names) - set(seeded_names))
-    # A single unavailable symbol must not stop already-seeded symbols.
-    # Report partial history separately while keeping the engine available.
-    history_ok = bool(seeded_names)
+    # Do not report the bot ready while any configured/resolved symbol lacks
+    # validated history. Partial symbols are excluded from evaluation, but a
+    # partially warmed universe is not a production-ready scanner.
+    history_ok = bool(history_complete and seeded_names and not unseeded_names)
     history_partial = bool(unseeded_names)
     ready = bool(ready and history_ok)
     payload = {"ready":ready,"database":app_state.get("database_status"),
