@@ -26,8 +26,19 @@ jobs:
           HEALTH_URL: https://nse-angleone-grp-2.onrender.com/ping
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error \
-            --connect-timeout 30 --max-time 180 \
-            --retry 12 --retry-delay 10 --retry-max-time 240 \
-            --retry-all-errors \
-            "$HEALTH_URL"
+          body_file="$(mktemp)"
+          trap 'rm -f "$body_file"' EXIT
+          status="$(curl --fail --silent --show-error \\
+            --connect-timeout 30 --max-time 180 \\
+            --retry 12 --retry-delay 10 --retry-max-time 240 \\
+            --retry-all-errors \\
+            --output "$body_file" --write-out '%{http_code}' \\
+            "$HEALTH_URL")"
+          if [ "$status" != "204" ]; then
+            echo "Keepalive endpoint returned HTTP $status; expected 204."
+            exit 1
+          fi
+          if [ -s "$body_file" ]; then
+            echo "Keepalive endpoint returned a response body; expected empty."
+            exit 1
+          fi
