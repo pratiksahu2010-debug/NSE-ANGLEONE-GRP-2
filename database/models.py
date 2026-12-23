@@ -271,6 +271,7 @@ class TelegramOutbox(Base, AsyncAttrs):
     last_error = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False,
                         default=lambda: datetime.now(timezone.utc))
+    claimed_at = Column(DateTime(timezone=True), nullable=True)
     sent_at = Column(DateTime(timezone=True), nullable=True)
 
 
