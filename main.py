@@ -290,14 +290,14 @@ async def _websocket_bootstrap():
 
 async def _telegram_outbox_dispatcher():
     """Deliver persisted Telegram messages and retry transient failures."""
-    from database.repository import expire_stale_telegram_outbox, get_pending_telegram_outbox, mark_telegram_outbox_sent, mark_telegram_outbox_failed
+    from database.repository import expire_stale_telegram_outbox, claim_pending_telegram_outbox, mark_telegram_outbox_sent, mark_telegram_outbox_failed
     from notifications.telegram import send_telegram_signal
 
     while app_state.get("is_running") and not app_state["shutdown_event"].is_set():
         try:
             if app_state.get("database_status") == "healthy":
                 await expire_stale_telegram_outbox(max_age_minutes=15)
-                pending = await get_pending_telegram_outbox(limit=10)
+                pending = await claim_pending_telegram_outbox(limit=10)
                 for item in pending:
                     if app_state["shutdown_event"].is_set():
                         return

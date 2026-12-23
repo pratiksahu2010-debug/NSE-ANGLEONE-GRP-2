@@ -1,8 +1,8 @@
 services:
   - type: web
-    name: nse-fno-momentum-bot
+    name: NSE-ANGLEONE-GRP-2
     runtime: python
-    region: oregon
+    region: singapore
     plan: free
     healthCheckPath: /health
     buildCommand: pip install -r requirements.txt
@@ -22,6 +22,26 @@ services:
         value: https://apiconnect.angelone.in
       - key: MAX_ACTIVE_SYMBOLS
         value: "75"
+      - key: SQLALCHEMY_POOL_SIZE
+        value: "2"
+      - key: SQLALCHEMY_MAX_OVERFLOW
+        value: "1"
+      - key: SQLALCHEMY_POOL_TIMEOUT
+        value: "20"
+      - key: WS_HEARTBEAT_SECONDS
+        value: "10"
+      - key: SQUEEZE_RVOL_MIN
+        sync: false
+      - key: SQUEEZE_PERCENTILE
+        sync: false
+      - key: RS_RANK_PERCENTILE
+        sync: false
+      - key: RS_RVOL_MIN
+        sync: false
+      - key: MIN_SIGNAL_SCORE
+        sync: false
+      - key: SIGNAL_COOLDOWN_CANDLES
+        sync: false
       - key: DATABASE_URL
         sync: false
       - key: TELEGRAM_BOT_TOKEN
@@ -38,7 +58,5 @@ services:
         sync: false
       - key: ANGELONE_TOTP_SECRET
         sync: false
-      - key: SQLALCHEMY_POOL_SIZE
-        value: "2"
-      - key: SQLALCHEMY_MAX_OVERFLOW
-        value: "1"
+      - key: INTERNAL_API_TOKEN
+        sync: false

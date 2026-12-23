@@ -38,11 +38,32 @@ MIN_HISTORY_BARS = settings.squeeze_percentile_lookback + 40
 HISTORY_DAYS = 20
 
 
+def _retain_configured_option_rows_in_place(rows, option_names):
+    """Compact a scrip-master list in place to avoid a second full-size list.
+
+    The Angel One master is large. A list comprehension assigned back to
+    rows[:] temporarily holds both the complete original list and the new
+    filtered list, which can exceed a 512 MiB container's memory limit.
+    """
+    write_index = 0
+    for row in rows:
+        if (
+            str(row.get("exch_seg", "")).upper() == "NFO"
+            and str(row.get("instrumenttype", "")).upper() in {"OPTIDX", "OPTSTK"}
+            and "".join(ch for ch in str(row.get("name") or "").upper() if ch.isalnum()) in option_names
+        ):
+            rows[write_index] = row
+            write_index += 1
+    del rows[write_index:]
+    return write_index
+
+
 class _SensitiveLogFilter(logging.Filter):
     """Redact Angel One credentials from third-party SDK log records."""
 
     _patterns = (
         (re.compile(r"""(?i)(x-privatekey['"]?\s*:\s*['"]?)[^,'"}]+"""), r"\1[REDACTED]"),
+        (re.compile(r"""(?i)(\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|feed[_-]?token|jwt[_-]?token|totp[_-]?secret)\b['"]?\s*[:=]\s*['"]?)[^,'"}\s]+"""), r"\1[REDACTED]"),
         (re.compile(r"""(?i)(x-api-key['"]?\s*:\s*['"]?)[^,'"}]+"""), r"\1[REDACTED]"),
         (re.compile(r"""(?i)(x-feed-token['"]?\s*:\s*['"]?)[^,'"}]+"""), r"\1[REDACTED]"),
         (re.compile(r"""(?i)(authorization['"]?\s*:\s*['"]?Bearer\s+)[^,'"}]+"""), r"\1[REDACTED]"),
@@ -382,17 +403,12 @@ class AngelOneAdapter:
             option_names.update(normalize_instrument_name(alias) for alias in aliases)
 
         original_rows = len(master_rows)
-        # Filter the list in place so discarded exchange rows are released
-        # rather than keeping a second full-size list alive.
-        master_rows[:] = [
-            row for row in master_rows
-            if str(row.get("exch_seg", "")).upper() == "NFO"
-            and str(row.get("instrumenttype", "")).upper() in {"OPTIDX", "OPTSTK"}
-            and normalize_instrument_name(row.get("name")) in option_names
-        ]
+        # Compact in place: do not build a second list the size of the full
+        # exchange master while running inside Render's 512 MiB memory limit.
+        retained_rows = _retain_configured_option_rows_in_place(master_rows, option_names)
         self._instrument_master = master_rows
         logger.info("Reduced Angel One instrument master to configured option contracts",
-                    original_rows=original_rows, retained_rows=len(master_rows),
+                    original_rows=original_rows, retained_rows=retained_rows,
                     configured_underlyings=len(self.symbols))
         self._login_date = datetime.now(IST).date()
         return api, self._auth_token, refresh_token, feed_token, resolved

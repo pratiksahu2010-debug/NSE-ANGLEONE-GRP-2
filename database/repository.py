@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from typing import List, Optional, Dict, Any
 
 import structlog
-from sqlalchemy import select, desc, func, update
+from sqlalchemy import select, desc, func, update, text, and_, or_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 
@@ -100,6 +100,10 @@ async def init_database():
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # Backward-compatible additive migration for existing Neon databases.
+        await conn.execute(text(
+            "ALTER TABLE telegram_outbox ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ"
+        ))
 
     logger.info("Database tables initialized")
 
@@ -423,17 +427,40 @@ async def save_signal_to_db(signal_data: Dict[str, Any]) -> Optional[int]:
     finally:
         await session.close()
 
-async def get_pending_telegram_outbox(limit: int = 10) -> List[dict]:
-    """Fetch queued alerts for the single-instance delivery worker."""
+async def claim_pending_telegram_outbox(limit: int = 10) -> List[dict]:
+    """Atomically claim queued Telegram alerts across overlapping app instances.
+
+    PostgreSQL row locks plus SKIP LOCKED ensure only one dispatcher claims a
+    row. A five-minute claim lease allows recovery after a process crash.
+    """
     session = await get_session()
     try:
-        stmt = select(TelegramOutbox).where(
-            TelegramOutbox.status == "queued"
-        ).order_by(TelegramOutbox.created_at).limit(max(1, min(limit, 50)))
+        now = datetime.now(timezone.utc)
+        stale_claim = now - timedelta(minutes=5)
+        stmt = (
+            select(TelegramOutbox)
+            .where(or_(
+                TelegramOutbox.status == "queued",
+                and_(TelegramOutbox.status == "sending",
+                     TelegramOutbox.claimed_at < stale_claim),
+            ))
+            .order_by(TelegramOutbox.created_at)
+            .with_for_update(skip_locked=True)
+            .limit(max(1, min(limit, 50)))
+        )
         result = await session.execute(stmt)
         rows = result.scalars().all()
-        return [{"id": row.id, "signal_id": row.signal_id, "message": row.message,
-                 "attempts": row.attempts} for row in rows]
+        claimed = []
+        for row in rows:
+            row.status = "sending"
+            row.claimed_at = now
+            claimed.append({"id": row.id, "signal_id": row.signal_id,
+                            "message": row.message, "attempts": row.attempts})
+        await session.commit()
+        return claimed
+    except Exception:
+        await session.rollback()
+        raise
     finally:
         await session.close()
 
@@ -444,8 +471,9 @@ async def expire_stale_telegram_outbox(max_age_minutes: int = 15) -> None:
     try:
         cutoff = datetime.now(timezone.utc) - timedelta(minutes=max_age_minutes)
         await session.execute(update(TelegramOutbox).where(
-            TelegramOutbox.status == "queued", TelegramOutbox.created_at < cutoff
-        ).values(status="expired"))
+            TelegramOutbox.status.in_(("queued", "sending")),
+            TelegramOutbox.created_at < cutoff
+        ).values(status="expired", claimed_at=None))
         await session.commit()
     finally:
         await session.close()
@@ -455,10 +483,11 @@ async def mark_telegram_outbox_sent(outbox_id: int) -> bool:
     session = await get_session()
     try:
         row = await session.get(TelegramOutbox, outbox_id)
-        if row is None:
+        if row is None or row.status != "sending":
             return False
         row.status = "sent"
         row.sent_at = datetime.now(timezone.utc)
+        row.claimed_at = None
         row.last_error = None
         await session.commit()
         return True
@@ -474,11 +503,12 @@ async def mark_telegram_outbox_failed(outbox_id: int, error: str) -> bool:
     session = await get_session()
     try:
         row = await session.get(TelegramOutbox, outbox_id)
-        if row is None:
+        if row is None or row.status != "sending":
             return False
         row.attempts = int(row.attempts or 0) + 1
         row.last_error = str(error)[:1000]
         row.status = "dead" if row.attempts >= 5 else "queued"
+        row.claimed_at = None
         await session.commit()
         return True
     except Exception as exc:
