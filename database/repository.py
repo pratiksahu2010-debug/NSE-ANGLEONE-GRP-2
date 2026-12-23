@@ -606,9 +606,15 @@ async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]], histories: 
                     outcome.exit_price = close
                     outcome.r_multiple = signed / risk
                     outcome.closed_at = stamp_utc
-                elif elapsed >= timedelta(minutes=settings.max_holding_minutes):
+                elif elapsed >= timedelta(minutes=min(settings.max_holding_minutes, 60)):
                     outcome.status = "WIN" if signed > 0 else "LOSS"
                     outcome.exit_reason = "TIME"
+                    outcome.exit_price = close
+                    outcome.r_multiple = signed / risk
+                    outcome.closed_at = stamp_utc
+                elif (stamp + timedelta(minutes=5)).astimezone(tz).time() >= settings.market_close_time:
+                    outcome.status = "WIN" if signed > 0 else "LOSS"
+                    outcome.exit_reason = "SESSION_END"
                     outcome.exit_price = close
                     outcome.r_multiple = signed / risk
                     outcome.closed_at = stamp_utc
