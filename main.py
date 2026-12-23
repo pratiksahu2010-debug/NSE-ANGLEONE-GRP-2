@@ -492,36 +492,16 @@ async def readiness_check(request: Request):
     return JSONResponse(payload,status_code=200 if ready else 503)
 
 @app.get("/health", include_in_schema=False)
-async def health_check(request: Request):
-    denied = _authorize_private_endpoint(request)
-    if denied is not None:
-        return denied
-    session = None
-    db_status = app_state.get("database_status", "unknown")
-    try:
-        session = await get_session()
-        from sqlalchemy import text
-        await session.execute(text("SELECT 1"))
-        db_status = "healthy"
-        app_state["database_status"] = "healthy"
-    except Exception as exc:
-        db_status = f"error: {str(exc)[:50]}"
-        app_state["database_status"] = "degraded"
-    finally:
-        if session is not None:
-            await session.close()
+async def health_check():
+    """Public, read-only liveness probe for Render; exposes no dependency or secret data.
 
-    client = app_state.get("websocket_client")
-    return {
-        "status": "ok" if db_status == "healthy" and client and client.is_connected and app_state.get("feed_lock_owned") else "degraded",
-        "database": db_status,
-        "feed_lock_owned": bool(app_state.get("feed_lock_owned")),
-        "websocket": "connected" if client and client.is_connected else "disconnected",
-        "websocket_health": client.health_snapshot() if client is not None and callable(getattr(client, "health_snapshot", None)) else None,
-        "strategy": "ready" if app_state.get("strategy") else "not_initialized",
-        "mode": settings.signal_mode,
-        "timezone": settings.timezone,
-    }
+    Detailed dependency/feed readiness remains available through the protected
+    /ready endpoint. Keep this probe independent of Neon and Angel One so a
+    temporary upstream outage does not cause Render to restart a live process.
+    """
+    if not app_state.get("is_running") or app_state.get("strategy") is None:
+        return JSONResponse({"status": "starting"}, status_code=503)
+    return {"status": "ok"}
 
 
 async def start_websocket():
