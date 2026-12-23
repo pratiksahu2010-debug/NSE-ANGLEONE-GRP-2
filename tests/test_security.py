@@ -4,7 +4,7 @@ import logging
 from starlette.requests import Request
 
 from main import _authorize_private_endpoint, ping
-from market_data.angelone_adapter import _install_sensitive_log_redaction
+from market_data.angelone_adapter import _install_sensitive_log_redaction, _redact_sensitive_text
 
 
 def _request(token=None):
@@ -69,3 +69,15 @@ def test_ping_is_silent_http_204_and_has_no_runtime_side_effects():
     assert response.status_code == 204
     assert response.body == b""
     assert response.headers.get("content-length") in (None, "0")
+
+
+def test_sensitive_log_redaction_covers_api_feed_and_totp_token_fields():
+    message = (
+        "api_key=api-secret access_token=jwt-secret "
+        "feed_token=feed-secret refresh_token=refresh-secret "
+        "totp_secret=totp-secret"
+    )
+    redacted = _redact_sensitive_text(message)
+    for secret in ("api-secret", "jwt-secret", "feed-secret", "refresh-secret", "totp-secret"):
+        assert secret not in redacted
+    assert redacted.count("[REDACTED]") == 5
