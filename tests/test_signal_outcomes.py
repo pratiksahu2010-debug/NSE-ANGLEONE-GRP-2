@@ -63,6 +63,11 @@ def test_batch_uses_each_symbols_own_ohlc_and_counts_all_rows(monkeypatch):
     previous = stamp - timedelta(minutes=5)
     a = make_pair("AAA", previous)
     b = make_pair("BBB", previous)
+    # Give BBB a price-level-specific stop/targets. Reusing AAA's absolute
+    # levels would correctly classify BBB's 200 open as a gap through TP1.
+    b[1].stop_loss = 190.0
+    b[1].target_1 = 210.0
+    b[1].target_2 = 220.0
     prior_day = make_pair("OLD", stamp - timedelta(days=1))
     session = FakeSession([a, b, prior_day])
     install_session(monkeypatch, session)
