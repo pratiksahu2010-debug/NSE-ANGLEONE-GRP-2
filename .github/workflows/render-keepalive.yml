@@ -28,11 +28,11 @@ jobs:
           set -euo pipefail
           body_file="$(mktemp)"
           trap 'rm -f "$body_file"' EXIT
-          status="$(curl --fail --silent --show-error \\
-            --connect-timeout 30 --max-time 180 \\
-            --retry 12 --retry-delay 10 --retry-max-time 240 \\
-            --retry-all-errors \\
-            --output "$body_file" --write-out '%{http_code}' \\
+          status="$(curl --fail --silent --show-error \
+            --connect-timeout 30 --max-time 180 \
+            --retry 12 --retry-delay 10 --retry-max-time 240 \
+            --retry-all-errors \
+            --output "$body_file" --write-out '%{http_code}' \
             "$HEALTH_URL")"
           if [ "$status" != "204" ]; then
             echo "Keepalive endpoint returned HTTP $status; expected 204."
