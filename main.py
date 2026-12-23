@@ -641,18 +641,23 @@ async def _process_bucket(stamp, candles: dict):
     app_state["last_candle_at"] = stamp
     client, strategy = app_state.get("websocket_client"), app_state.get("strategy")
     database_ok = app_state.get("database_status") == "healthy"
+    builder = get_candle_builder(settings.ws_timeframe)
+    # Read-only completed candle history feeds analytics exits; the live feed,
+    # subscriptions, heartbeat and candle builder are left unchanged.
+    outcome_histories = {
+        symbol: [b for b in builder.history(symbol) if b["timestamp"] <= stamp]
+        for symbol in candles
+    }
     if database_ok:
         from database.repository import save_market_candles, update_signal_outcomes
         await save_market_candles(list(candles.values()))
-        await update_signal_outcomes(candles)
+        await update_signal_outcomes(candles, outcome_histories)
     if strategy is None or client is None or not database_ok:
         return
-    builder = get_candle_builder(settings.ws_timeframe)
-    histories = {}
-    for symbol in candles:
-        if _has_seeded_history(client, symbol):
-            # Bound the history to this bucket in case a newer bar already closed.
-            histories[symbol] = [b for b in builder.history(symbol) if b["timestamp"] <= stamp]
+    histories = {
+        symbol: history for symbol, history in outcome_histories.items()
+        if _has_seeded_history(client, symbol)
+    }
     started = datetime.now(timezone.utc)
     signals = await asyncio.to_thread(strategy.evaluate_bucket, stamp, histories)
     logger.info("Bucket evaluated", bucket=stamp.isoformat(), symbols=len(histories), signals=len(signals),
