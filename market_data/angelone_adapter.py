@@ -81,8 +81,9 @@ def _install_sensitive_log_redaction():
     """Sanitize rendered messages before any logging handler can emit them.
 
     SDK records can propagate through child loggers, so logger-local filters
-    are insufficient. A LogRecord factory covers SDK, HTTP and app records
-    before shared handlers format them.
+    are supplemented by a LogRecord factory. The factory must leave every
+    non-Angel-One record untouched: Uvicorn access records carry positional
+    formatting arguments that must remain available to their handlers.
     """
     redactor = _SensitiveLogFilter()
     if not getattr(logging, "_angelone_safe_record_factory", False):
@@ -90,11 +91,13 @@ def _install_sensitive_log_redaction():
 
         def safe_record_factory(*args, **kwargs):
             record = original_factory(*args, **kwargs)
+            if not _is_angelone_sdk_logger(record.name):
+                return record
             try:
                 record.msg = _redact_sensitive_text(record.getMessage())
                 record.args = ()
             except Exception:
-                record.msg = "Log message suppressed because safe redaction failed"
+                record.msg = "Angel One SDK log suppressed because safe redaction failed"
                 record.args = ()
             return record
 
