@@ -217,15 +217,14 @@ def test_first_partial_candle_after_feed_resync_is_not_emitted():
     assert completed["timestamp"] == datetime(2026, 12, 16, 10, 5, tzinfo=tz)
 
 
-def test_history_warmup_accepts_existing_valid_history_when_rest_rows_are_duplicates(monkeypatch):
+def test_history_warmup_accepts_complete_cached_history_without_rest_retry(monkeypatch):
     monkeypatch.setattr(AngelOneAdapter, "_is_history_window_open", staticmethod(lambda now=None: True))
     from candles import candle_builder
     import market_data.angelone_adapter as adapter_module
+    import database.repository as repository
 
-    # Freeze the adapter clock at a Monday after the close. The previous
-    # calendar day is Sunday, so build the fixture from the preceding Friday.
-    # This keeps the test independent of CI's weekday and wall-clock time.
-    from datetime import datetime
+    # Freeze the clock after the close so this test is independent of CI time.
+    from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
     fixed_now = datetime(2026, 12, 21, 18, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
 
@@ -236,38 +235,45 @@ def test_history_warmup_accepts_existing_valid_history_when_rest_rows_are_duplic
 
     monkeypatch.setattr(adapter_module, "datetime", FrozenDateTime)
 
-    class Builder:
-        _history = {"RELIANCE|NSE": [object() for _ in range(30)]}
+    # Five complete weekdays × 28 five-minute candles = 140 validated bars.
+    # The cache has enough depth and session diversity to satisfy warm-up.
+    cached_rows = []
+    for day_offset in range(7, 2, -1):
+        day = fixed_now.date() - timedelta(days=day_offset)
+        if day.weekday() >= 5:
+            continue
+        for index in range(28):
+            stamp = datetime.combine(
+                day, datetime.min.time(), tzinfo=ZoneInfo("Asia/Kolkata")
+            ) + timedelta(hours=9, minutes=15 + 5 * index)
+            cached_rows.append([stamp.isoformat(), 100, 102, 99, 101, 1000])
 
-        def seed_history(self, symbol, exchange, rows):
-            return 0
+    async def load_cache(symbols, since):
+        assert symbols == ["RELIANCE"]
+        return {"RELIANCE": cached_rows}
+
+    monkeypatch.setattr(repository, "load_market_candle_history", load_cache)
+    builder = candle_builder.CandleBuilder("5min")
+    monkeypatch.setattr(candle_builder, "get_candle_builder", lambda timeframe: builder)
 
     class API:
-        def getCandleData(self, params):
-            from datetime import datetime, timedelta
-            from zoneinfo import ZoneInfo
-            now = FrozenDateTime.now(ZoneInfo("Asia/Kolkata"))
-            previous_day = now.date() - timedelta(days=3)
-            rows = [
-                [(datetime.combine(previous_day, datetime.min.time())
-                  .replace(tzinfo=ZoneInfo("Asia/Kolkata")) + timedelta(hours=9, minutes=15 + 5 * i)).isoformat(),
-                 100, 102, 99, 101, 1000]
-                for i in range(30)
-            ]
-            return {"status": True, "data": rows}
+        calls = 0
 
-    builder = Builder()
-    monkeypatch.setattr(candle_builder, "get_candle_builder", lambda timeframe: builder)
+        def getCandleData(self, params):
+            self.calls += 1
+            return {"status": True, "data": []}
+
+    api = API()
     adapter = AngelOneAdapter(["RELIANCE"], lambda _: None)
     adapter._token_to_symbol = {"token-1": "RELIANCE"}
-    adapter.history_metrics["request_interval_seconds"] = 1.0
 
-    asyncio.run(adapter._warmup_history(API()))
+    asyncio.run(adapter._warmup_history(api))
 
     assert adapter.history_seeded_symbols == {"RELIANCE"}
     assert adapter.history_warmup_complete is True
+    assert adapter.history_metrics["cache_seeded_symbols"] == 1
     assert adapter.history_metrics["failed_symbols"] == []
-
+    assert api.calls == 0
 
 def test_history_warmup_stays_blocked_when_api_rejects_history(monkeypatch):
     monkeypatch.setattr(AngelOneAdapter, "_is_history_window_open", staticmethod(lambda now=None: True))
