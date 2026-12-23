@@ -74,7 +74,7 @@ The PR branch now aligns `render.yaml` with the live service name, Singapore reg
 
 ### P3 — CI and test reliability
 
-1. PR #1 raises the workflow timeout from 10 to 30 minutes, disables same-ref cancellation, and adds `--durations=25`. The change still needs a complete green run.
+1. PR #1 raises the workflow timeout from 10 to 30 minutes, cancels superseded revisions so the newest commit gets the test slot, and adds `--durations=25`. The change still needs a complete green run.
 2. Split tests into fast deterministic unit tests and slower integration/reliability tests. Keep both required before production deploy.
 3. Add per-test duration reporting (`pytest --durations=25`) and identify tests that wait on real-time sleeps; replace sleeps with events/fake clocks where possible without weakening the behavior being tested.
 4. PR #1 adds in-place instrument-master filtering and silent `/ping` regression tests. Add/retain explicit regression tests for:
