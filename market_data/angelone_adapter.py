@@ -78,13 +78,28 @@ def _is_angelone_sdk_logger(name):
 
 
 def _install_sensitive_log_redaction():
-    """Redact credentials only on Angel One SDK loggers, never shared handlers.
+    """Sanitize rendered messages before any logging handler can emit them.
 
-    Handler filters run on records from every logger that uses that handler.
-    Mutating record.args on a shared/root handler breaks unrelated formatters
-    such as Uvicorn HTTP access formatter.
+    SDK records can propagate through child loggers, so logger-local filters
+    are insufficient. A LogRecord factory covers SDK, HTTP and app records
+    before shared handlers format them.
     """
     redactor = _SensitiveLogFilter()
+    if not getattr(logging, "_angelone_safe_record_factory", False):
+        original_factory = logging.getLogRecordFactory()
+
+        def safe_record_factory(*args, **kwargs):
+            record = original_factory(*args, **kwargs)
+            try:
+                record.msg = _redact_sensitive_text(record.getMessage())
+                record.args = ()
+            except Exception:
+                record.msg = "Log message suppressed because safe redaction failed"
+                record.args = ()
+            return record
+
+        logging.setLogRecordFactory(safe_record_factory)
+        logging._angelone_safe_record_factory = True
     sdk_logger_names = {
         "smartConnect",
         "SmartApi",
