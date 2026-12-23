@@ -613,6 +613,29 @@ async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]], histories: 
                     outcome.r_multiple = signed / risk
                     outcome.closed_at = stamp_utc
 
+            # Reuse the signal's durable outbox row for one exit update.
+            # A pending entry alert is amended; an already-sent entry is re-queued.
+            if outcome.status in {"WIN", "LOSS"} and outcome.exit_reason:
+                outbox = await session.scalar(
+                    select(TelegramOutbox)
+                    .where(TelegramOutbox.signal_id == signal.id)
+                    .with_for_update()
+                )
+                if outbox and outbox.status in {"queued", "sent"}:
+                    exit_text = (
+                        f"\\n\\n📤 TRADE EXIT | {signal.symbol} | {signal.signal_type}"
+                        f"\\nReason: {outcome.exit_reason}"
+                        f"\\nUnderlying exit: {float(outcome.exit_price):.2f}"
+                        f"\\nRealised result: {float(outcome.r_multiple):+.2f}R"
+                        f"\\nHolding period: {elapsed.total_seconds() / 60:.0f} min"
+                        f"\\nSignal only. No orders placed."
+                    )
+                    outbox.message = (outbox.message or "") + exit_text
+                    outbox.status = "queued"
+                    outbox.attempts = 0
+                    outbox.last_error = None
+                    outbox.sent_at = None
+
             changed += 1
 
         if changed:
