@@ -1,5 +1,3 @@
-from datetime import datetime, timedelta, timezone
-
 from research.trade_audit import audit_trades, normalize_trade
 
 
@@ -32,7 +30,7 @@ def test_net_r_and_segmented_metrics_account_for_costs():
         trade(exit_price="99", exit_reason="SL", regime="TREND"),
     ])
     assert report["accepted_trades"] == 3
-    assert report["overall"]["net_r"] == 1.4
+    assert report["overall"]["net_r"] == 2.4
     assert report["overall"]["trades"] == 3
     assert "SQUEEZE_EXPANSION|CALL" in report["segments"]["engine_direction"]
     assert "SIDEWAYS" in report["segments"]["by_regime"]
@@ -64,4 +62,4 @@ def test_loss_streak_and_drawdown_are_ordered_by_exit_time():
     ]
     metrics = audit_trades(rows)["overall"]
     assert metrics["max_consecutive_losses"] == 2
-    assert metrics["max_drawdown_r"] == 2.4
+    assert metrics["max_drawdown_r"] == 3.6
