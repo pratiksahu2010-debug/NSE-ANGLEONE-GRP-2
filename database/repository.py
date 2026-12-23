@@ -587,7 +587,8 @@ async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]], histories: 
                 history = histories.get(signal.symbol, [])
                 choch, _protected_swing = find_choch_exit(
                     history, outcome.opened_at, signal.signal_type,
-                    float(signal.atr), buffer_atr=0.1, left=2, right=2,
+                    float(getattr(signal, "atr", 0.0) or 0.0),
+                    buffer_atr=0.1, left=2, right=2,
                 )
                 elapsed = stamp_utc - outcome.opened_at if outcome.opened_at else timedelta(0)
                 signed = (close - entry) if is_call else (entry - close)
