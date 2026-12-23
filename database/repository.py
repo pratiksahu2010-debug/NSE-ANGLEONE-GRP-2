@@ -798,3 +798,26 @@ async def load_market_candle_history(symbols: list, since: datetime) -> Dict[str
     finally:
         await session.close()
 
+
+async def save_market_candles(candles: list) -> None:
+    """Persist one bucket of live completed candles in a single statement."""
+    records = [{key: c[key] for key in ("symbol", "exchange", "timestamp", "open", "high", "low", "close", "volume")}
+               for c in candles]
+    if not records:
+        return
+    session = None
+    try:
+        session = await get_session()
+        stmt = insert(MarketCandle).values(records)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["symbol", "exchange", "timestamp"],
+            set_={name: getattr(stmt.excluded, name) for name in ("open", "high", "low", "close", "volume")})
+        await session.execute(stmt)
+        await session.commit()
+    except Exception as exc:
+        if session is not None:
+            await session.rollback()
+        logger.warning("Candle batch persistence failed; live processing continues", error=str(exc))
+    finally:
+        if session is not None:
+            await session.close()
