@@ -149,7 +149,9 @@ def test_completed_outcome_requeues_exit_update_after_entry_was_sent(monkeypatch
     assert asyncio.run(repository.update_signal_outcomes(candles)) == 1
     assert pair[0].exit_reason == "TIME"
     assert outbox.status == "queued"
-    assert "TRADE EXIT" in outbox.message
+    assert outbox.message.startswith("📤 TRADE EXIT | AAA | CALL")
+    assert "ENTRY ALERT" not in outbox.message
+    assert "\\nReason: TIME" in outbox.message
     assert "Realised result: +0.25R" in outbox.message
     assert outbox.attempts == 0 and outbox.sent_at is None
     assert outbox.created_at > old_created
