@@ -120,3 +120,36 @@ def test_empty_pending_result_is_safe(monkeypatch):
     assert session.commits == 0
     assert session.rollbacks == 0
     assert session.closed
+
+
+
+def test_completed_outcome_requeues_exit_update_after_entry_was_sent(monkeypatch):
+    stamp = datetime(2026, 12, 23, 10, 10, tzinfo=IST)
+    opened = stamp - timedelta(minutes=2)
+    pair = make_pair("AAA", stamp - timedelta(minutes=10), entry=100.0, opened_at=opened)
+    pair[1].id = 123
+    pair[1].atr = 0.0
+    old_created = stamp - timedelta(hours=1)
+    outbox = SimpleNamespace(
+        signal_id=123, status="sent", message="ENTRY ALERT", attempts=3,
+        last_error=None, sent_at=old_created, created_at=old_created,
+    )
+
+    class OutboxSession(FakeSession):
+        async def scalar(self, _statement):
+            return outbox
+
+    session = OutboxSession([pair])
+    install_session(monkeypatch, session)
+    monkeypatch.setattr(repository.settings, "max_holding_minutes", 1)
+    candles = {
+        "AAA": {"timestamp": stamp, "open": 101, "high": 103, "low": 99, "close": 102.5},
+    }
+
+    assert asyncio.run(repository.update_signal_outcomes(candles)) == 1
+    assert pair[0].exit_reason == "TIME"
+    assert outbox.status == "queued"
+    assert "TRADE EXIT" in outbox.message
+    assert "Realised result: +0.25R" in outbox.message
+    assert outbox.attempts == 0 and outbox.sent_at is None
+    assert outbox.created_at > old_created

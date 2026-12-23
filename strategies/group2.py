@@ -116,6 +116,20 @@ class _Frame:
         return min(ahead) if ahead else None
 
 
+def select_engine_candidate(primary: Optional[Signal], secondary: Optional[Signal]) -> Optional[Signal]:
+    """Resolve simultaneous candidates without fixed engine bias."""
+    if primary is None:
+        return secondary
+    if secondary is None:
+        return primary
+    if primary.signal_type != secondary.signal_type:
+        return None
+    chosen = primary if primary.score >= secondary.score else secondary
+    other_name = RELATIVE if chosen.engine_name == SQUEEZE else SQUEEZE
+    chosen.reasons.append(f"Also qualifies on {other_name.lower().replace('_', ' ')}")
+    return chosen
+
+
 def _grade(score: int) -> str:
     return "A+" if score >= 90 else "A" if score >= 80 else "B"
 
@@ -320,11 +334,9 @@ class Group2Strategy:
             if symbol in ranks:
                 secondary = relative_strength(symbol, frame, ranks[symbol], broad,
                                               current.get(SECTOR_OF.get(symbol)))
-            chosen = primary or secondary        # compression release owns a shared event
+            chosen = select_engine_candidate(primary, secondary)
             if chosen is None:
                 continue
-            if primary and secondary and primary.signal_type == secondary.signal_type:
-                chosen.reasons.append("Also qualifies on relative strength")
             key = (symbol, chosen.signal_type)
             last = self._last_alert.get(key)
             if last is not None and timestamp - last <= BAR * settings.signal_cooldown_candles:

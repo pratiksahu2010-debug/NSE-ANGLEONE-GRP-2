@@ -489,7 +489,7 @@ async def mark_telegram_outbox_failed(outbox_id: int, error: str) -> bool:
         await session.close()
 
 
-async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]]) -> int:
+async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]], histories: Optional[Dict[str, list]] = None) -> int:
     """Update pending outcomes from one bucket of completed candles (one query).
 
     Each outcome is evaluated only against its own symbol's candle. Same-candle
@@ -498,6 +498,7 @@ async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]]) -> int:
     """
     if not candles:
         return 0
+    histories = histories or {}
 
     session = await get_session()
     try:
@@ -568,6 +569,7 @@ async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]]) -> int:
             adverse = max(0.0, entry - low) if is_call else max(0.0, high - entry)
             outcome.mfe = max(float(outcome.mfe or 0.0), favorable)
             outcome.mae = max(float(outcome.mae or 0.0), adverse)
+            elapsed = stamp_utc - outcome.opened_at if outcome.opened_at else timedelta(0)
 
             # Use the same stop/target prices that were sent in the alert.
             reason, exit_price = resolve_signal_exit(
@@ -580,18 +582,67 @@ async def update_signal_outcomes(candles: Dict[str, Dict[str, Any]]) -> int:
                 outcome.exit_price = exit_price
                 outcome.r_multiple = signed / risk
                 outcome.closed_at = stamp_utc
-            elif (
-                outcome.opened_at is not None
-                and stamp_utc - outcome.opened_at
-                >= timedelta(minutes=settings.max_holding_minutes)
-            ):
-                # Time exit uses this symbol's latest completed candle close.
+            else:
+                from strategies.trade_management import find_choch_exit, should_exit_no_progress
+                history = histories.get(signal.symbol, [])
+                choch, _protected_swing = find_choch_exit(
+                    history, outcome.opened_at, signal.signal_type,
+                    float(getattr(signal, "atr", 0.0) or 0.0),
+                    buffer_atr=0.1, left=2, right=2,
+                )
+                elapsed = stamp_utc - outcome.opened_at if outcome.opened_at else timedelta(0)
                 signed = (close - entry) if is_call else (entry - close)
-                outcome.status = "WIN" if signed > 0 else "LOSS"
-                outcome.exit_reason = "TIME"
-                outcome.exit_price = close
-                outcome.r_multiple = signed / risk
-                outcome.closed_at = stamp_utc
+                if choch:
+                    outcome.status = "WIN" if signed > 0 else "LOSS"
+                    outcome.exit_reason = "CHOCH"
+                    outcome.exit_price = close
+                    outcome.r_multiple = signed / risk
+                    outcome.closed_at = stamp_utc
+                elif should_exit_no_progress(
+                    elapsed.total_seconds() / 60.0, float(outcome.mfe or 0.0),
+                    risk, signed, review_minutes=30, required_mfe_r=0.5,
+                ):
+                    outcome.status = "WIN" if signed > 0 else "LOSS"
+                    outcome.exit_reason = "NO_PROGRESS"
+                    outcome.exit_price = close
+                    outcome.r_multiple = signed / risk
+                    outcome.closed_at = stamp_utc
+                elif elapsed >= timedelta(minutes=min(settings.max_holding_minutes, 60)):
+                    outcome.status = "WIN" if signed > 0 else "LOSS"
+                    outcome.exit_reason = "TIME"
+                    outcome.exit_price = close
+                    outcome.r_multiple = signed / risk
+                    outcome.closed_at = stamp_utc
+                elif (stamp + timedelta(minutes=5)).astimezone(tz).time() >= settings.market_close_time:
+                    outcome.status = "WIN" if signed > 0 else "LOSS"
+                    outcome.exit_reason = "SESSION_END"
+                    outcome.exit_price = close
+                    outcome.r_multiple = signed / risk
+                    outcome.closed_at = stamp_utc
+
+            # Reuse the signal's durable outbox row for one exit update.
+            # A pending entry alert is amended; an already-sent entry is re-queued.
+            if outcome.status in {"WIN", "LOSS"} and outcome.exit_reason and hasattr(session, "scalar"):
+                outbox = await session.scalar(
+                    select(TelegramOutbox)
+                    .where(TelegramOutbox.signal_id == signal.id)
+                    .with_for_update()
+                )
+                if outbox and outbox.status in {"queued", "sent"}:
+                    exit_text = (
+                        f"\\n\\n📤 TRADE EXIT | {signal.symbol} | {signal.signal_type}"
+                        f"\\nReason: {outcome.exit_reason}"
+                        f"\\nUnderlying exit: {float(outcome.exit_price):.2f}"
+                        f"\\nRealised result: {float(outcome.r_multiple):+.2f}R"
+                        f"\\nHolding period: {elapsed.total_seconds() / 60:.0f} min"
+                        f"\\nSignal only. No orders placed."
+                    )
+                    outbox.message = (outbox.message or "") + exit_text
+                    outbox.status = "queued"
+                    outbox.attempts = 0
+                    outbox.last_error = None
+                    outbox.sent_at = None
+                    outbox.created_at = datetime.now(timezone.utc)
 
             changed += 1
 

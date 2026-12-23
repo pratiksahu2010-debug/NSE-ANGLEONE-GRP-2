@@ -6,7 +6,9 @@ Signal-only service on completed 5-minute candles using Angel One SmartAPI. It n
 - **2A Volatility Squeeze Expansion:** bandwidth-percentile or Keltner compression, then a close outside the range with range expansion, time-of-day RVOL, DI and EMA9/21 agreement.
 - **2B Relative Strength:** top/bottom-ranked stock leading its sector index (or NIFTY), aligned with VWAP and EMA9/21, breaking its own local structure after a higher low / lower high. Indices are excluded.
 
-Scores run 0-100 (B 65+, A 80+, A+ 90+). Targets are 1R/2R/3R on the underlying. Signals run 09:30-14:45 IST. If both engines qualify, 2A owns the alert. All thresholds are untested starting values; backtest and paper trade first.
+Scores run 0-100 (B 65+, A 80+, A+ 90+). Targets are 1R/2R/3R on the underlying. Signals run 09:30-14:45 IST. If both engines qualify in the same direction, the higher score wins (2A wins ties); opposite-direction simultaneous candidates are suppressed. All thresholds are untested starting values; backtest and paper trade first.
+
+Trade management evaluates confirmed 5-minute CHoCH against the latest confirmed protected swing with a 0.1 ATR buffer. A 30-minute progress review exits only when MFE is below 0.5R and the current trade is not profitable; otherwise the trade can continue until a confirmed CHoCH, stop/target, session end, or 60-minute maximum. These are signal-management updates only, never automated orders. When the entry outbox row is still queued or has already been sent, the exit update is appended and queued for Telegram delivery. Outcome R is measured against the next completed candle open with the originally alerted structural stop/target levels; target distances may therefore differ from exact 1R/2R after an entry gap.
 
 ## Market data
 - Angel One WebSocket 2.0, QUOTE mode, verified TLS, one socket, text ping every 10 s.
