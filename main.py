@@ -1,5 +1,6 @@
 """NSE F&O signal service: squeeze expansion and relative strength (signal-only)."""
 import asyncio
+import hmac
 import logging
 import os
 import uuid
@@ -9,7 +10,7 @@ from zoneinfo import ZoneInfo
 from typing import Any, Dict
 
 import structlog
-from fastapi import FastAPI, Response
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from config import settings
@@ -27,6 +28,17 @@ def _nse_regular_session_expected(now=None) -> bool:
     return local_now.weekday() < 5 and dt_time(9, 15) <= local_time < dt_time(15, 30)
 
 logger = structlog.get_logger(__name__)
+
+
+def _authorize_private_endpoint(request: Request):
+    """Require a separately configured secret for diagnostic and signal APIs."""
+    expected = os.getenv("INTERNAL_API_TOKEN", "").strip()
+    supplied = request.headers.get("X-Internal-API-Token", "")
+    if not expected:
+        return JSONResponse({"error": "private_api_not_configured"}, status_code=503)
+    if not supplied or not hmac.compare_digest(supplied, expected):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    return None
 
 app_state: Dict[str, Any] = {
     "websocket_client": None,
@@ -382,8 +394,11 @@ async def ping():
 
 
 @app.get("/stats", include_in_schema=False)
-async def signal_stats():
-    """Signal counts and observed underlying-price outcome statistics."""
+async def signal_stats(request: Request):
+    """Private signal counts and observed underlying-price outcome statistics."""
+    denied = _authorize_private_endpoint(request)
+    if denied is not None:
+        return denied
     try:
         from database.repository import get_signal_analytics
         return await get_signal_analytics()
@@ -392,8 +407,11 @@ async def signal_stats():
         return JSONResponse({"error":"analytics_unavailable"},status_code=503)
 
 @app.get("/signals", include_in_schema=False)
-async def recent_signals(limit: int = 50, symbol: str = None):
-    """Recent persisted signal audit records."""
+async def recent_signals(request: Request, limit: int = 50, symbol: str = None):
+    """Private recent persisted signal audit records."""
+    denied = _authorize_private_endpoint(request)
+    if denied is not None:
+        return denied
     try:
         from database.repository import get_signal_history
         return {"signals":await get_signal_history(symbol=symbol,limit=max(1,min(int(limit),200)))}
@@ -401,8 +419,11 @@ async def recent_signals(limit: int = 50, symbol: str = None):
         logger.error("Signal history unavailable",error=str(exc))
         return JSONResponse({"error":"signal_history_unavailable"},status_code=503)
 @app.get("/ready", include_in_schema=False)
-async def readiness_check():
-    """Operational readiness: database, authenticated feed, and recent market data."""
+async def readiness_check(request: Request):
+    """Private operational readiness: database, authenticated feed, and recent market data."""
+    denied = _authorize_private_endpoint(request)
+    if denied is not None:
+        return denied
     client = app_state.get("websocket_client")
     # Market data is expected only during the regular weekday session window.
     # This is a clock-based check, not an exchange-holiday calendar.
@@ -471,7 +492,10 @@ async def readiness_check():
     return JSONResponse(payload,status_code=200 if ready else 503)
 
 @app.get("/health", include_in_schema=False)
-async def health_check():
+async def health_check(request: Request):
+    denied = _authorize_private_endpoint(request)
+    if denied is not None:
+        return denied
     session = None
     db_status = app_state.get("database_status", "unknown")
     try:
