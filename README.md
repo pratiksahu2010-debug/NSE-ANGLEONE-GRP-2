@@ -20,9 +20,9 @@ Scores run 0-100 (B 65+, A 80+, A+ 90+). Targets are 1R/2R/3R on the underlying.
 1. Create a Neon PostgreSQL database and set `DATABASE_URL` to its psycopg-compatible connection string (SSL required).
 2. Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` on Render.
 3. Add the Angel One environment variables listed above in Render’s Environment page.
-4. Deploy the main branch using the checked-in `render.yaml`.
+4. Configure the existing Render service directly. Do not sync the checked-in `render.yaml` until its service name, region, plan, and settings have been reconciled with the live service.
 5. Render start command: `uvicorn main:app --host 0.0.0.0 --port $PORT`.
-6. `GET /ping` is a silent liveness endpoint; `GET /health` reports database/feed/strategy status; `GET /ready` reports operational readiness and feed freshness.
+6. `GET /ping` is a silent HTTP 204 keepalive endpoint; `GET /health` is public process liveness only; `GET /ready` is protected operational readiness that checks database, feed ownership, live-feed health, and complete validated history. `GET /ready`, `/signals`, and `/stats` require the `X-Internal-API-Token` header matching the secret `INTERNAL_API_TOKEN` environment variable.
 7. `GET /signals?limit=50&symbol=RELIANCE` returns recent signal records; `GET /stats` returns signal counts, win rate, net R, average R, profit factor, and average MFE/MAE. These are gross underlying-price metrics; costs and slippage are not included.
 
 The database saves each signal, its pending outcome record, and its Telegram outbox message in the same transaction. A background dispatcher retries delivery and moves alerts to a dead-letter state after five failed attempts. Outcomes are measured on the underlying: entry uses the next completed candle open, SL wins same-candle ambiguity, and TP1/TP2 outcomes are observational only. Signals still open at the end of the session are marked EXPIRED, and alerts undelivered after 15 minutes are dropped. Database connection pools are constrained for Render Free.
