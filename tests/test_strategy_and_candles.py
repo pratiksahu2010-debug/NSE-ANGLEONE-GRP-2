@@ -106,11 +106,21 @@ def test_outcome_resolution_handles_opening_gap_and_put_direction():
     assert (reason, price) == ("TP1", 96.0)
 
 
-def test_history_seed_does_not_double_count_live_completed_bar_vwap():
+def test_history_seed_does_not_double_count_live_completed_bar_vwap(monkeypatch):
     from datetime import timedelta
+    import candles.candle_builder as candle_builder
 
+    # Freeze inside the regular session so this regression is independent of
+    # CI wall-clock time (including runs after the 15:30 close).
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            fixed = datetime(2026, 12, 23, 10, 20, tzinfo=IST)
+            return fixed if tz is None else fixed.astimezone(tz)
+
+    monkeypatch.setattr(candle_builder, "datetime", FrozenDateTime)
     builder = CandleBuilder("5min")
-    now = datetime.now(IST)
+    now = datetime(2026, 12, 23, 10, 20, tzinfo=IST)
     current_bucket = now.replace(minute=(now.minute // 5) * 5, second=0, microsecond=0)
     live_bar_start = current_bucket - timedelta(minutes=10)
 

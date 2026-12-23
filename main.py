@@ -288,6 +288,19 @@ async def _websocket_bootstrap():
             await _release_feed_lock()
 
 
+def _outbox_dispatch_allowed() -> bool:
+    """Only the current database feed-lease owner may deliver Telegram outbox rows.
+
+    Render can overlap old/new instances during a deploy. The feed lease is
+    already exclusive across those instances; sharing it with the dispatcher
+    prevents both instances from selecting and sending the same queued alert.
+    """
+    return bool(
+        app_state.get("database_status") == "healthy"
+        and app_state.get("feed_lock_owned")
+    )
+
+
 async def _telegram_outbox_dispatcher():
     """Deliver persisted Telegram messages and retry transient failures."""
     from database.repository import expire_stale_telegram_outbox, get_pending_telegram_outbox, mark_telegram_outbox_sent, mark_telegram_outbox_failed
@@ -295,7 +308,7 @@ async def _telegram_outbox_dispatcher():
 
     while app_state.get("is_running") and not app_state["shutdown_event"].is_set():
         try:
-            if app_state.get("database_status") == "healthy":
+            if _outbox_dispatch_allowed():
                 await expire_stale_telegram_outbox(max_age_minutes=15)
                 pending = await get_pending_telegram_outbox(limit=10)
                 for item in pending:

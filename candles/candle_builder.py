@@ -73,6 +73,11 @@ class CandleBuilder:
         key = f"{symbol}|{exchange}"
         history = self._history[key]
         existing = {bar.get("timestamp") for bar in history}
+        # REST history can overlap the currently active in-memory candle after
+        # reconnect/warm-up. That candle has already contributed live volume;
+        # seeding it again would double-count session VWAP when it completes.
+        active_state = self._active.get(key)
+        active_start = active_state.get("start") if active_state else None
         now = datetime.now(IST)
         current_bucket = now.replace(minute=(now.minute // self.minutes) * self.minutes, second=0, microsecond=0)
         parsed = []
@@ -82,7 +87,7 @@ class CandleBuilder:
                 stamp = _as_ist(datetime.fromisoformat(str(row[0]).replace("Z", "+00:00")))
                 start = stamp.replace(minute=(stamp.minute // self.minutes) * self.minutes, second=0, microsecond=0)
                 # Do not seed the currently forming interval, even if the REST API returns it.
-                if start in existing or start >= current_bucket: continue
+                if start in existing or start >= current_bucket or start == active_start: continue
                 opn, high, low, close, volume = map(float, row[1:6])
                 vals = (opn, high, low, close, volume)
                 if not all(np.isfinite(v) for v in vals) or min(opn, high, low, close) <= 0 or volume < 0 or high < low: continue
