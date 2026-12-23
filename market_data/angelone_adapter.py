@@ -364,8 +364,36 @@ class AngelOneAdapter:
         self._auth_token = auth_token if str(auth_token).startswith("Bearer ") else f"Bearer {auth_token}"
         self._refresh_token = refresh_token
         self._feed_token = feed_token
-        self._instrument_master = self._download_instrument_master()
-        resolved = self._resolve_underlying_tokens(self._instrument_master)
+        # Resolve NSE cash/index tokens against the complete master first. The
+        # option selector only needs NFO OPTIDX/OPTSTK rows for configured
+        # underlyings; retaining the full exchange-wide master wastes hundreds
+        # of MB on small Render instances and has caused OOM restarts.
+        master_rows = self._download_instrument_master()
+        resolved = self._resolve_underlying_tokens(master_rows)
+
+        from options.contract_selector import INDEX_ALIASES, canonical_underlying, normalize_instrument_name
+        option_names = set()
+        for configured in self.symbols:
+            base = str(configured or "").strip().upper()
+            if base.endswith("-EQ"):
+                base = base[:-3]
+            canonical = canonical_underlying(base)
+            aliases = INDEX_ALIASES.get(canonical, {canonical})
+            option_names.update(normalize_instrument_name(alias) for alias in aliases)
+
+        original_rows = len(master_rows)
+        # Filter the list in place so discarded exchange rows are released
+        # rather than keeping a second full-size list alive.
+        master_rows[:] = [
+            row for row in master_rows
+            if str(row.get("exch_seg", "")).upper() == "NFO"
+            and str(row.get("instrumenttype", "")).upper() in {"OPTIDX", "OPTSTK"}
+            and normalize_instrument_name(row.get("name")) in option_names
+        ]
+        self._instrument_master = master_rows
+        logger.info("Reduced Angel One instrument master to configured option contracts",
+                    original_rows=original_rows, retained_rows=len(master_rows),
+                    configured_underlyings=len(self.symbols))
         self._login_date = datetime.now(IST).date()
         return api, self._auth_token, refresh_token, feed_token, resolved
 
