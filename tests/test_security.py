@@ -38,6 +38,42 @@ def test_sensitive_log_redaction_applies_to_propagated_sdk_records(caplog):
     assert "[REDACTED]" in caplog.text
 
 
+def test_sensitive_redaction_preserves_uvicorn_access_log_format_args():
+    _install_sensitive_log_redaction()
+    logger = logging.getLogger("uvicorn.access")
+    args = ("127.0.0.1:1234", "GET", "/health", "1.1", 200)
+    record = logger.makeRecord(
+        logger.name,
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        args,
+        None,
+    )
+
+    assert record.args == args
+    assert record.getMessage() == '127.0.0.1:1234 - "GET /health HTTP/1.1" 200'
+
+
+def test_sensitive_redaction_still_sanitizes_angelone_factory_records():
+    _install_sensitive_log_redaction()
+    logger = logging.getLogger("SmartApi.smartConnect")
+    secret = "factory-private-key"
+    record = logger.makeRecord(
+        logger.name,
+        logging.ERROR,
+        __file__,
+        1,
+        "headers: {'X-PrivateKey': '%s'}",
+        (secret,),
+        None,
+    )
+
+    assert secret not in record.getMessage()
+    assert "[REDACTED]" in record.getMessage()
+
+
 def test_public_health_endpoint_is_read_only_and_does_not_require_internal_token(monkeypatch):
     import asyncio
     from main import app_state, health_check
