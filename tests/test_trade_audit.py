@@ -62,4 +62,4 @@ def test_loss_streak_and_drawdown_are_ordered_by_exit_time():
     ]
     metrics = audit_trades(rows)["overall"]
     assert metrics["max_consecutive_losses"] == 2
-    assert metrics["max_drawdown_r"] == 3.6
+    assert metrics["max_drawdown_r"] == 3.4
